@@ -144,7 +144,38 @@ walkaddr(pagetable_t pagetable, uint64 va)
 #if defined(LAB_PGTBL) || defined(SOL_MMAP) || defined(SOL_COW)
 void
 vmprint(pagetable_t pagetable) {
-  // your code here
+  printf("page table %p\n", (void*)pagetable); //%p prints a pointer as 0x and the hexadecimal value
+  //level 0 root table 
+  for(int i = 0; i < 512; i++){
+    pte_t lvl0 = pagetable[i];
+    if((lvl0 & PTE_V) == 0) //if valid bit is zero, nothing is mapped
+      continue;
+    printf(" ..%p: pte %p pa %p\n",
+           (void*)((uint64)i << 30), (void*)lvl0, (void*)PTE2PA(lvl0));
+
+    pagetable_t pt1 = (pagetable_t)PTE2PA(lvl0);// this will make the physical address becomes a pointer 
+                                                // so you can index into it
+    //level 1 middle table
+    for(int j = 0; j < 512; j++){
+      pte_t lvl1 = pt1[j];
+      if((lvl1 & PTE_V) == 0)
+        continue;
+      printf(" .. ..%p: pte %p pa %p\n",
+             (void*)(((uint64)i << 30) | ((uint64)j << 21)),
+             (void*)lvl1, (void*)PTE2PA(lvl1));
+
+      pagetable_t pt2 = (pagetable_t)PTE2PA(lvl1);
+      // level 2 lower table 
+      for(int k = 0; k < 512; k++){
+        pte_t lvl2 = pt2[k];
+        if((lvl2 & PTE_V) == 0)
+          continue;
+        printf(" .. .. ..%p: pte %p pa %p\n",
+               (void*)(((uint64)i << 30) | ((uint64)j << 21) | ((uint64)k << 12)),
+               (void*)lvl2, (void*)PTE2PA(lvl2));
+      }
+    }
+  }
 }
 #endif
 
