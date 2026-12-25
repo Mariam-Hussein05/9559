@@ -418,21 +418,50 @@ bmap(struct inode *ip, uint bn)
     return addr;
   }
   bn -= NDIRECT;
-
-  if(bn < NINDIRECT){
+  if(bn< NINDIRECT){
+    if((addr = ip->addrs[NDIRECT])==0){
+      addr = balloc(ip->dev);
+      if(addr==0) return 0;
+      ip->addrs[NDIRECT]=addr;
+    }
+    bp= bread(ip->dev,addr);
+    a=(uint*)bp->data;
+    if((addr=a[bn])==0){
+      addr=balloc(ip->dev);
+      if(addr){
+        a[bn]=addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    return addr;
+  }
+  bn -= NINDIRECT;
+  if(bn < NINDIRECT*NINDIRECT){
     // Load indirect block, allocating if necessary.
-    if((addr = ip->addrs[NDIRECT]) == 0){
+    if((addr = ip->addrs[NDIRECT+1]) == 0){
       addr = balloc(ip->dev);
       if(addr == 0)
         return 0;
-      ip->addrs[NDIRECT] = addr;
+      ip->addrs[NDIRECT+1] = addr;
     }
     bp = bread(ip->dev, addr);
     a = (uint*)bp->data;
-    if((addr = a[bn]) == 0){
+    if((addr = a[bn/NINDIRECT]) == 0){
       addr = balloc(ip->dev);
       if(addr){
-        a[bn] = addr;
+        a[bn/NINDIRECT] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    if(addr==0) return 0; //if the desk is full exit so it doesnt point to the wrong block
+    bp = bread(ip->dev, addr); //read the 2nd level block
+    a = (uint*)bp->data;
+    if((addr = a[bn%NINDIRECT]) == 0){ //bn%NINDIRECT is the position inside the block
+      addr = balloc(ip->dev);
+      if(addr){
+        a[bn%NINDIRECT] = addr;
         log_write(bp);
       }
     }
@@ -451,6 +480,9 @@ itrunc(struct inode *ip)
   int i, j;
   struct buf *bp;
   uint *a;
+  struct buf *bp2; // for 2nd level block buffer
+  uint *b; // we declared another array cause a will store top block
+
 
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
@@ -470,7 +502,28 @@ itrunc(struct inode *ip)
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
   }
-
+  // is slot doubly indirect slot
+  if(ip->addrs[NDIRECT+1]){
+    bp = bread(ip->dev, ip->addrs[NDIRECT +1]);
+    a =(uint*)bp->data;
+    //go through the top block
+    for(i=0;i<NINDIRECT; i++){
+      if(a[i]){
+        bp2=bread(ip->dev, a[i]);//read the 2nd level block
+        b = (uint*)bp2->data;
+        //free every data block listed in it
+        for(j=0;j<NINDIRECT;j++){
+          if(b[j])
+            bfree(ip->dev,b[j]);
+        }
+        brelse(bp2);
+        bfree(ip->dev,a[i]);
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT+1]);
+    ip->addrs[NDIRECT]=0;
+  }
   ip->size = 0;
   iupdate(ip);
 }
